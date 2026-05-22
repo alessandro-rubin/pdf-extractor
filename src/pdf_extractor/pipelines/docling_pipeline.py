@@ -9,9 +9,34 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from docling.document_converter import DocumentConverter
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import PdfPipelineOptions
+from docling.document_converter import DocumentConverter, PdfFormatOption
 
 from pdf_extractor.models import Block, Document
+
+
+def _build_converter() -> DocumentConverter:
+    """Build a memory-conscious Docling converter.
+
+    Why: default options rasterize each page at scale 2.0 and run OCR on every
+    page, which causes std::bad_alloc inside RapidOCR's C++ preprocess on long
+    or image-heavy PDFs.
+    """
+    opts = PdfPipelineOptions()
+    opts.do_ocr = True
+    opts.do_table_structure = True
+    opts.images_scale = 1.0  # default is 2.0 — halves bitmap memory per page
+    opts.generate_page_images = False
+    opts.generate_picture_images = False
+    # Only OCR regions without a text layer, instead of full-page rasterization.
+    ocr_opts = getattr(opts, "ocr_options", None)
+    if ocr_opts is not None and hasattr(ocr_opts, "force_full_page_ocr"):
+        ocr_opts.force_full_page_ocr = False
+
+    return DocumentConverter(
+        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}
+    )
 
 HEADING_LABELS = {"title", "section_header", "subtitle", "section-header"}
 TEXT_LABELS = {"paragraph", "text", "list_item", "caption", "footnote"}
@@ -80,7 +105,7 @@ def _classify(item: Any) -> Block | None:
 
 def extract(pdf_path: str | Path) -> Document:
     pdf_path = str(pdf_path)
-    converter = DocumentConverter()
+    converter = _build_converter()
     result = converter.convert(pdf_path)
     doc = result.document
 
@@ -95,6 +120,6 @@ def extract(pdf_path: str | Path) -> Document:
 
 def export_native_markdown(pdf_path: str | Path) -> str:
     """Export docling's native markdown — useful as a quality reference."""
-    converter = DocumentConverter()
+    converter = _build_converter()
     result = converter.convert(str(pdf_path))
     return result.document.export_to_markdown()
